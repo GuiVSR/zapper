@@ -1,7 +1,14 @@
-.wwebjs_auth
-.wwebjs_cache
-.openclaude-profile.json
-node_modules
-dist
+# Binaries
+/zapper
+/bin/
+
+# WhatsApp session database (contains auth credentials — never commit)
+whatsapp.db
+whatsapp.db-*
+
+# Env
 .env
+
+# Misc
 tmp/
+.openclaude-profile.json
