@@ -142,6 +142,24 @@ func main() {
 		})
 	})
 
+	// GET /conversations lists every known chat (JID, name, last activity),
+	// most recently active first. Use the JIDs here as the `users` input to
+	// POST /messages/last.
+	mux.HandleFunc("GET /conversations", func(w http.ResponseWriter, r *http.Request) {
+		chats, err := convs.ListConversations()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if chats == nil {
+			chats = []store.Conversation{}
+		}
+		writeJSON(w, map[string]any{
+			"count":         len(chats),
+			"conversations": chats,
+		})
+	})
+
 	// POST /messages/range returns messages stored locally whose timestamp
 	// falls within [from, to], optionally filtered to a single chat.
 	mux.HandleFunc("POST /messages/range", func(w http.ResponseWriter, r *http.Request) {

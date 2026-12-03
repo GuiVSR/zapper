@@ -6,6 +6,10 @@
 whatsapp.db
 whatsapp.db-*
 
+# Conversation store (contains message content — never commit)
+conversations.db
+conversations.db-*
+
 # Env
 .env
 

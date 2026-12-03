@@ -237,6 +237,28 @@ func (s *Store) ConversationsActiveBetween(from, to time.Time) ([]Conversation, 
 	return out, rows.Err()
 }
 
+// ListConversations returns all known conversations, most recently active
+// first.
+func (s *Store) ListConversations() ([]Conversation, error) {
+	rows, err := s.db.Query(`
+		SELECT chat_jid, name, last_activity FROM conversations
+		ORDER BY last_activity DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Conversation
+	for rows.Next() {
+		var c Conversation
+		if err := rows.Scan(&c.Chat, &c.Name, &c.LastActivity); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // OldestMessage returns the earliest stored message for a chat, or nil if the
 // chat has no stored messages. It is used as the cursor for on-demand history
 // sync, which fetches messages older than the cursor.
