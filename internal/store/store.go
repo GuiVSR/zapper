@@ -77,6 +77,10 @@ func migrate(db *sql.DB) error {
 			text TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (chat_jid, id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL DEFAULT ''
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_chat_timestamp ON messages(chat_jid, timestamp)`,
 	}
@@ -132,6 +136,42 @@ func (s *Store) upsertConversation(chat, name string, lastActivity int64) error 
 	return err
 }
 
+// Wipe deletes all conversations and messages, leaving the schema and meta
+// table intact. It is used when the linked account changes so data from the
+// previous account doesn't mix with the new one.
+func (s *Store) Wipe() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM conversations`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetMeta returns the value for a key, or "" if the key is not present.
+func (s *Store) GetMeta(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return v, err
+}
+
+// SetMeta upserts a key/value pair in the meta table.
+func (s *Store) SetMeta(key, value string) error {
+	_, err := s.db.Exec(`
+		INSERT INTO meta (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
 // MessagesBetween returns messages with timestamps in [from, to], optionally
 // filtered to a single chat JID. If limit is > 0, at most limit rows are
 // returned (oldest first).
@@ -149,6 +189,22 @@ func (s *Store) MessagesBetween(chat string, from, to time.Time, limit int) ([]M
 		args = append(args, limit)
 	}
 	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMessages(rows)
+}
+
+// LastMessages returns the most recent `limit` messages for a chat, newest
+// first. If limit is <= 0, an empty slice is returned.
+func (s *Store) LastMessages(chat string, limit int) ([]Message, error) {
+	if limit <= 0 {
+		return []Message{}, nil
+	}
+	rows, err := s.db.Query(`
+		SELECT chat_jid, id, sender, from_me, is_group, timestamp, type, text
+		FROM messages WHERE chat_jid = ? ORDER BY timestamp DESC LIMIT ?`, chat, limit)
 	if err != nil {
 		return nil, err
 	}

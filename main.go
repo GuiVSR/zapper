@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
+	_ "github.com/mattn/go-sqlite3" // register the "sqlite3" database/sql driver
 	"github.com/mdp/qrterminal/v3"
 	"github.com/skip2/go-qrcode"
-	_ "github.com/mattn/go-sqlite3" // register the "sqlite3" database/sql driver
 
 	"github.com/GuiVSR/zapper/internal/store"
 	"github.com/GuiVSR/zapper/internal/whatsapp"
@@ -166,6 +166,47 @@ func main() {
 		writeJSON(w, map[string]any{
 			"count":    len(msgs),
 			"messages": msgs,
+		})
+	})
+
+	// POST /messages/last returns the most recent messages (up to `limit`) for
+	// each chat JID in `users`, read from the local store. Newest first.
+	mux.HandleFunc("POST /messages/last", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Users []string `json:"users"`
+			Limit int      `json:"limit"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+		if len(req.Users) == 0 {
+			http.Error(w, "users is required (list of chat JIDs)", http.StatusBadRequest)
+			return
+		}
+		if req.Limit <= 0 {
+			req.Limit = 50
+		}
+		type userMessages struct {
+			User     string          `json:"user"`
+			Count    int             `json:"count"`
+			Messages []store.Message `json:"messages"`
+		}
+		results := make([]userMessages, 0, len(req.Users))
+		for _, u := range req.Users {
+			msgs, err := convs.LastMessages(u, req.Limit)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if msgs == nil {
+				msgs = []store.Message{}
+			}
+			results = append(results, userMessages{User: u, Count: len(msgs), Messages: msgs})
+		}
+		writeJSON(w, map[string]any{
+			"limit":   req.Limit,
+			"results": results,
 		})
 	})
 

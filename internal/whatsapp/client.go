@@ -24,6 +24,10 @@ import (
 // already authenticated and online.
 var ErrAlreadyConnected = errors.New("whatsapp client is already connected")
 
+// accountJIDKey is the meta key under which the store remembers the JID of the
+// account whose conversations it currently holds.
+const accountJIDKey = "account_jid"
+
 // IncomingMessage is a simplified, JSON-friendly view of a received message.
 type IncomingMessage struct {
 	ID        string    `json:"id"`
@@ -87,6 +91,9 @@ func New(dbPath string, convs *store.Store) (*Client, error) {
 		histCh:     make(chan *waHistorySync.HistorySync, 1),
 	}
 	c.registerHandlers()
+	if c.convs != nil && device.ID != nil {
+		c.noteAccount(device.ID.String())
+	}
 	return c, nil
 }
 
@@ -110,6 +117,8 @@ func (c *Client) registerHandlers() {
 			log.Printf("whatsapp: logged out (device removed from phone) — session cleared; restart or re-link to reconnect")
 		case *events.QR:
 			c.qrReadyOnce.Do(func() { close(c.qrReadyCh) })
+		case *events.PairSuccess:
+			c.noteAccount(v.ID.String())
 		case *events.Message:
 			c.recordMessage(v)
 		case *events.HistorySync:
@@ -122,6 +131,32 @@ func (c *Client) registerHandlers() {
 			}
 		}
 	})
+}
+
+// noteAccount records that the conversation store now holds data for account
+// jid, wiping it first if it previously held a different account's data. It is
+// called both at startup (for an existing session) and when a device is linked.
+// Remote logout and normal shutdown intentionally do not call it, so they
+// preserve the store.
+func (c *Client) noteAccount(jid string) {
+	if c.convs == nil || jid == "" {
+		return
+	}
+	prev, err := c.convs.GetMeta(accountJIDKey)
+	if err != nil {
+		log.Printf("whatsapp: read account jid: %v", err)
+		return
+	}
+	if prev != "" && prev != jid {
+		log.Printf("whatsapp: account changed (%s -> %s); wiping conversation store", prev, jid)
+		if err := c.convs.Wipe(); err != nil {
+			log.Printf("whatsapp: wipe conversation store: %v", err)
+			return
+		}
+	}
+	if err := c.convs.SetMeta(accountJIDKey, jid); err != nil {
+		log.Printf("whatsapp: store account jid: %v", err)
+	}
 }
 
 func (c *Client) recordMessage(evt *events.Message) {
